@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Hub — Four AI Tools in One Place</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700;800&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=DM+Mono:wght@400;500&family=Syne:wght@600;700;800&family=Playfair+Display:wght@400;700;900&family=Crimson+Pro:ital,wght@0,300;0,400;0,600;1,400&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body, #root { height: 100%; }
+  body { font-family: 'Sora', 'Segoe UI', sans-serif; overflow: hidden; }
+  #root { display: flex; flex-direction: column; }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.18); border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  button { cursor: pointer; border: none; background: none; font-family: inherit; }
+  input, textarea, select { font-family: inherit; }
+  textarea { resize: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fadeUp { from { opacity:0;transform:translateY(14px);} to {opacity:1;transform:translateY(0);} }
+  @keyframes slideIn { from{opacity:0;transform:translateX(-8px);}to{opacity:1;transform:translateX(0);} }
+  @keyframes pulse { 0%,100%{opacity:.4;}50%{opacity:1;} }
+  @keyframes toastIn { from{opacity:0;transform:translateX(-50%) translateY(16px);}to{opacity:1;transform:translateX(-50%) translateY(0);} }
+  @keyframes slideUp { from{opacity:0;transform:translateY(16px);}to{opacity:1;transform:translateY(0);} }
+  .fade-up { animation: fadeUp .4s ease forwards; }
+  .spin-anim { animation: spin .8s linear infinite; }
+  .pulse-anim { animation: pulse 1.4s ease-in-out infinite; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+// ─── Constants ────────────────────────────────────────────────
+const DAILY_LIMIT = 20;
+const ADMIN_PIN = "admin1234";
+const CRAFTWRITE_COST = 5;
+
+// ─── Quota helpers ────────────────────────────────────────────
+function getTodayKey() { return "aihub_quota_" + new Date().toISOString().split("T")[0]; }
+function getQuota() { try { const v = JSON.parse(localStorage.getItem(getTodayKey())); return v ?? DAILY_LIMIT; } catch { return DAILY_LIMIT; } }
+function setQuota(v) { try { localStorage.setItem(getTodayKey(), JSON.stringify(Math.max(0,v))); } catch {} }
+
+// ─── Analytics ────────────────────────────────────────────────
+function recordUsage(toolId, cost) {
+  try {
+    const today = new Date().toISOString().split("T")[0];
+    const key = "aihub_analytics";
+    const data = JSON.parse(localStorage.getItem(key) || "{}");
+    if (!data[today]) data[today] = { total:0, byTool:{} };
+    data[today].total += cost;
+    data[today].byTool[toolId] = (data[today].byTool[toolId]||0) + 1;
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {}
+}
+function getAnalytics() { try { return JSON.parse(localStorage.getItem("aihub_analytics")||"{}"); } catch { return {}; } }
+
+// ─── Tool registry ─────────────────────────────────────────────
+const TOOLS = [
+  { id:"craftwrite", name:"CraftWrite AI",   tagline:"Academic essay generation",         emoji:"✍️", color:"#2d6a4f", bg:"#d8f3dc", cost:5, badge:"5 prompts per use", desc:"Configure education level, writing style, humanizer, citations, and grammar errors to generate the perfect essay." },
+  { id:"godsgpt",   name:"God(s)GPT",         tagline:"Religious & philosophical texts",   emoji:"🕌", color:"#5b21b6", bg:"#ede9fe", cost:1, badge:"1 prompt per use",  desc:"Explore 50+ sacred texts across all major world religions with scholarly AI analysis." },
+  { id:"puzzle",    name:"Daily Puzzle AI",   tagline:"Logic, math & riddle challenges",   emoji:"🧩", color:"#1d4ed8", bg:"#dbeafe", cost:1, badge:"1 prompt per use",  desc:"Fresh AI-generated puzzles daily. 7 categories, 10 difficulty levels. Track your streak." },
+  { id:"cooking",   name:"Somebody Cooked Here", tagline:"Recipes from world-class cookbooks", emoji:"🍳", color:"#c2410c", bg:"#ffedd5", cost:1, badge:"1 prompt per use",  desc:"Find recipes inspired by Modernist Cuisine, Larousse Gastronomique & 18 other iconic cookbooks." },
+];
+
+// ─── Shared: Prompt Counter ────────────────────────────────────
+function PromptCounter({ remaining, cost }) {
+  const pct = (remaining / DAILY_LIMIT) * 100;
+  const col = remaining <= 5 ? "#ef4444" : remaining <= 10 ? "#f59e0b" : "#22c55e";
+  return (
+    <div style={{ display:"flex", alignItems:"center", gap:8, padding:"5px 12px", background:"rgba(0,0,0,.06)", border:"1px solid rgba(0,0,0,.09)", borderRadius:20, fontSize:11, fontFamily:"'DM Mono',monospace", flexShrink:0 }}>
+      <div style={{ width:64, height:4, background:"rgba(0,0,0,.1)", borderRadius:4, overflow:"hidden" }}>
+        <div style={{ width:pct+"%", height:"100%", background:col, borderRadius:4, transition:"width .3s" }}/>
+      </div>
+      <span style={{ color: remaining<=5?"#dc2626":"#6b7280" }}>{remaining}/{DAILY_LIMIT}{cost>1?` (−${cost})`:""}</span>
+    </div>
+  );
+}
+
+// ─── HOMEPAGE ──────────────────────────────────────────────────
+function HomePage({ onSelect, remaining, onAdmin }) {
+  return (
+    <div style={{ height:"100%", overflowY:"auto", background:"#f8fafc" }}>
+      <header style={{ background:"white", borderBottom:"1px solid #e5e7eb", padding:"0 28px", height:66, display:"flex", alignItems:"center", justifyContent:"space-between", position:"sticky", top:0, zIndex:100, boxShadow:"0 1px 8px rgba(0,0,0,.04)" }}>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <div style={{ width:40, height:40, background:"linear-gradient(135deg,#6366f1,#8b5cf6)", borderRadius:12, display:"flex", alignItems:"center", justifyContent:"center", fontSize:20 }}>🤖</div>
+          <div>
+            <div style={{ fontSize:20, fontWeight:700, letterSpacing:"-0.5px", background:"linear-gradient(135deg,#1e293b,#6366f1)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>AI Hub</div>
+            <div style={{ fontSize:11, color:"#94a3b8" }}>Four powerful AI tools · {remaining} prompts remaining today</div>
+          </div>
+        </div>
+        <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+          <PromptCounter remaining={remaining} cost={1}/>
+          <button onClick={onAdmin} style={{ padding:"6px 14px", borderRadius:20, border:"1px solid #e5e7eb", background:"white", fontSize:12, fontWeight:600, color:"#6b7280" }}>🔐 Admin</button>
+        </div>
+      </header>
+
+      {/* Hero */}
+      <div style={{ background:"linear-gradient(135deg,#1e293b 0%,#312e81 55%,#1e293b 100%)", padding:"64px 28px 90px", textAlign:"center", position:"relative", overflow:"hidden" }}>
+        <div style={{ position:"absolute", inset:0, backgroundImage:"radial-gradient(circle at 20% 50%, rgba(99,102,241,.18) 0%, transparent 50%), radial-gradient(circle at 80% 50%, rgba(139,92,246,.14) 0%, transparent 50%)" }}/>
+        <div style={{ position:"relative", maxWidth:700, margin:"0 auto" }}>
+          <div style={{ display:"inline-flex", alignItems:"center", gap:6, background:"rgba(255,255,255,.08)", border:"1px solid rgba(255,255,255,.13)", borderRadius:20, padding:"5px 16px", fontSize:12, color:"#c7d2fe", fontFamily:"'DM Mono',monospace", marginBottom:22 }}>
+            ✦ Beta · {remaining} of {DAILY_LIMIT} daily prompts remaining
+          </div>
+          <h1 style={{ fontSize:"clamp(32px,5vw,50px)", fontWeight:800, color:"white", letterSpacing:"-1.5px", marginBottom:14, lineHeight:1.1 }}>Four AI Tools.<br/>One Platform.</h1>
+          <p style={{ color:"#94a3b8", fontSize:16, lineHeight:1.8 }}>Essays · Sacred texts · Daily puzzles · Recipes — all powered by Claude AI</p>
+        </div>
+      </div>
+
+      {/* Tool cards */}
+      <div style={{ maxWidth:1100, margin:"-44px auto 0", padding:"0 24px 60px" }}>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))", gap:20 }}>
+          {TOOLS.map(tool => (
+            <div key={tool.id} onClick={()=>onSelect(tool.id)} style={{ background:"white", border:"1px solid #e5e7eb", borderRadius:20, overflow:"hidden", cursor:"pointer", transition:"all .22s", boxShadow:"0 2px 12px rgba(0,0,0,.05)" }}
+              onMouseOver={e=>{e.currentTarget.style.transform="translateY(-5px)";e.currentTarget.style.boxShadow="0 16px 40px rgba(0,0,0,.12)";}}
+              onMouseOut={e=>{e.currentTarget.style.transform="";e.currentTarget.style.boxShadow="0 2px 12px rgba(0,0,0,.05)";}}>
+              <div style={{ padding:"28px 24px 18px", background:`linear-gradient(135deg,${tool.bg},white)` }}>
+                <div style={{ fontSize:36, marginBottom:12 }}>{tool.emoji}</div>
+                <h3 style={{ fontSize:17, fontWeight:700, color:"#1e293b", marginBottom:4 }}>{tool.name}</h3>
+                <div style={{ fontSize:13, color:tool.color, fontWeight:600 }}>{tool.tagline}</div>
+              </div>
+              <div style={{ padding:"14px 24px 24px" }}>
+                <p style={{ fontSize:13, color:"#64748b", lineHeight:1.7, marginBottom:16 }}>{tool.desc}</p>
+                <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+                  <span style={{ background:tool.bg, color:tool.color, fontSize:11, fontWeight:700, padding:"4px 10px", borderRadius:20, fontFamily:"'DM Mono',monospace" }}>{tool.badge}</span>
+                  <span style={{ color:tool.color, fontSize:13, fontWeight:600 }}>Open →</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Banner ad */}
+        <div style={{ marginTop:40, background:"white", border:"1px dashed #d1d5db", borderRadius:16, padding:"20px 28px", display:"flex", alignItems:"center", gap:20 }}>
+          <div style={{ fontSize:11, color:"#9ca3af", textTransform:"uppercase", letterSpacing:"0.1em", fontFamily:"'DM Mono',monospace", flexShrink:0 }}>Advertisement</div>
+          <div style={{ flex:1, height:60, background:"#f9fafb", borderRadius:10, display:"flex", alignItems:"center", justifyContent:"center", color:"#d1d5db", fontSize:13 }}>728 × 90 Banner Ad</div>
+        </div>
+      </div>
+      <footer style={{ textAlign:"center", padding:"20px", borderTop:"1px solid #e5e7eb", color:"#94a3b8", fontSize:12 }}>AI Hub Platform · Powered by Claude AI · {new Date().getFullYear()}</footer>
+    </div>
+  );
+}
+
+// ─── CRAFTWRITE AI ─────────────────────────────────────────────
+const CW_LEVELS = ["Middle School","High School","College"];
+const CW_STYLES = ["Formal","Intermediate","Advanced"];
+const CW_LENGTHS = ["Short (~300 words)","Medium (~600 words)","Long (~1000 words)","Extended (~1500 words)"];
+const CW_CIT = ["MLA","APA","Chicago"];
+const HUM_LABELS = ["AI Perfect","Slight Variation","Natural Phrasing","Conversational","Student-Like","Casual Student"];
+
+function buildEssayPrompt({level,style,length,topic,humanizer,spell,comma,citOn,citStyle}) {
+  const humDesc = HUM_LABELS[Math.min(Math.floor(humanizer/2),5)];
+  const citInst = citOn ? `Citations: YES — Format: ${citStyle}. Include a ${citStyle==="MLA"?"Works Cited":"References"} section with realistic academic sources.` : "Citations: None.";
+  const gramInst = (spell>0||comma>0) ? `Insert ${spell} realistic spelling mistake(s) and ${comma} comma error(s) naturally throughout.` : "Grammar: Perfect — no intentional errors.";
+  return `You are an academic essay writing assistant. Generate an essay EXACTLY matching these specs:\n\nAcademic Level: ${level}\nWriting Style: ${style}\nEssay Length: ${length}\nHumanizer: ${humanizer}/10 — ${humDesc}\n${gramInst}\n${citInst}\n\nTopic / Instructions:\n${topic||"Write a general essay appropriate for the academic level."}\n\nIf the topic is unrelated to essay writing or academic work, respond with JSON: {"error":"This AI only generates academic essays."}\n\nRespond ONLY with valid JSON (no markdown, no extra text):\n{"title":"The essay title","essay":"Full essay text with paragraph breaks as \\n\\n","citations":[]}`;
+}
+
+function CraftWriteAI({ remaining, onUse }) {
+  const [level,setLevel]=useState("High School");
+  const [style,setStyle]=useState("Formal");
+  const [length,setLength]=useState("Medium (~600 words)");
+  const [humanizer,setHumanizer]=useState(0);
+  const [spell,setSpell]=useState(0);
+  const [comma,setComma]=useState(0);
+  const [citOn,setCitOn]=useState(false);
+  const [citStyle,setCitStyle]=useState("MLA");
+  const [topic,setTopic]=useState("");
+  const [files,setFiles]=useState([]);
+  const [loading,setLoading]=useState(false);
+  const [result,setResult]=useState(null);
+  const [error,setError]=useState(null);
+  const fileRef=useRef(null);
+  const humCol=humanizer<=2?"#10b981":humanizer<=5?"#f59e0b":humanizer<=7?"#f97316":"#ef4444";
+
+  const generate = useCallback(async()=>{
+    if(!topic.trim()){setError("Please enter a topic or instructions.");return;}
+    if(remaining<CRAFTWRITE_COST){setError(`CraftWrite costs ${CRAFTWRITE_COST} prompts. You have ${remaining}.`);return;}
+    setError(null);setLoading(true);setResult(null);
+    const content=[];
+    for(const file of files){
+      if(/\.(jpg|jpeg|png|gif|webp)$/i.test(file.name)){const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=e=>r(e.target.result.split(",")[1]);fr.onerror=()=>r(null);fr.readAsDataURL(file)});if(b64)content.push({type:"image",source:{type:"base64",media_type:file.type,data:b64}});}
+      else if(/\.pdf$/i.test(file.name)){const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=e=>r(e.target.result.split(",")[1]);fr.onerror=()=>r(null);fr.readAsDataURL(file)});if(b64)content.push({type:"document",source:{type:"base64",media_type:"application/pdf",data:b64}});}
+      else{const text=await file.text().catch(()=>null);if(text)content.push({type:"text",text:`File "${file.name}":\n${text.slice(0,6000)}`});}
+    }
+    content.push({type:"text",text:buildEssayPrompt({level,style,length,topic,humanizer,spell,comma,citOn,citStyle})});
+    try {
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:4000,messages:[{role:"user",content}]})});
+      const data=await res.json();
+      if(!res.ok) throw new Error(data.error?.message||"API error");
+      const raw=data.content?.map(b=>b.text||"").join("").replace(/```json|```/g,"").trim();
+      const parsed=JSON.parse(raw);
+      if(parsed.error){setError(parsed.error);setLoading(false);return;}
+      setResult(parsed);
+      onUse("craftwrite",CRAFTWRITE_COST);
+    } catch(e){setError(e.message||"An error occurred. Please try again.");}
+    setLoading(false);
+  },[level,style,length,topic,humanizer,spell,comma,citOn,citStyle,files,remaining,onUse]);
+
+  const Pill=({opts,val,set,col="#2d6a4f"})=>(
+    <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+      {opts.map(o=><button key={o} onClick={()=>set(o)} style={{padding:"6px 14px",borderRadius:20,border:`1.5px solid ${val===o?col:"#e5e7eb"}`,fontSize:12,fontWeight:val===o?700:500,color:val===o?"white":"#374151",background:val===o?col:"#f9fafb",transition:"all .15s"}}>{o}</button>)}
+    </div>
+  );
+
+  const Card=({title,children})=>(
+    <div style={{background:"white",border:"1px solid #e5e7eb",borderRadius:12,padding:"16px 18px"}}>
+      <div style={{fontSize:11,fontWeight:700,color:"#6b7280",textTransform:"uppercase",letterSpacing:"0.8px",marginBottom:10}}>{title}</div>
+      {children}
+    </div>
+  );
+
+  const wordCount = result?.essay ? result.essay.trim().split(/\s+/).length : 0;
+
+  return (
+    <div style={{display:"flex",height:"100%",overflow:"hidden",background:"#f4f2ee"}}>
+      {/* Left ad */}
+      <div style={{width:120,flexShrink:0,padding:"14px 8px",display:"flex",flexDirection:"column",gap:10,borderRight:"1px solid #e5e7eb",background:"white",overflowY:"auto"}}>
+        {[{e:"📚",l:"Grammarly",s:"Premium"},{e:"🎓",l:"Study Tools",s:"Pro"},{e:"📖",l:"Citation Machine",s:"Auto-format"}].map((a,i)=>(
+          <div key={i} style={{background:"#f9fafb",border:"1px solid #e5e7eb",borderRadius:10,padding:"10px 6px",textAlign:"center",minHeight:100,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:3}}>
+            <div style={{fontSize:9,color:"#9ca3af",textTransform:"uppercase",letterSpacing:1,fontWeight:600}}>Ad</div>
+            <div style={{fontSize:20,opacity:.22}}>{a.e}</div>
+            <div style={{fontSize:9,color:"#6b7280",lineHeight:1.4}}>{a.l}</div>
+            <div style={{fontSize:8,color:"#9ca3af"}}>{a.s}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Main */}
+      <main style={{flex:1,overflowY:"auto",padding:"20px",display:"flex",flexDirection:"column",gap:14}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:10}}>
+          <div><h2 style={{fontSize:22,fontWeight:700,color:"#1a1814"}}>✍️ CraftWrite AI</h2><div style={{fontSize:12,color:"#6b7280",marginTop:2}}>Customize essays with AI-powered writing tools</div></div>
+          <PromptCounter remaining={remaining} cost={CRAFTWRITE_COST}/>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          <Card title="📖 Writing Level"><Pill opts={CW_LEVELS} val={level} set={setLevel}/></Card>
+          <Card title="🎨 Writing Style"><Pill opts={CW_STYLES} val={style} set={setStyle}/></Card>
+        </div>
+        <Card title="📏 Essay Length"><Pill opts={CW_LENGTHS} val={length} set={setLength}/></Card>
+        {/* Humanizer */}
+        <Card title={`🧬 Humanizer Level — ${humanizer}/10`}>
+          <input type="range" min={0} max={10} value={humanizer} onChange={e=>setHumanizer(+e.target.value)} style={{width:"100%",accentColor:humCol}}/>
+          <div style={{marginTop:8,padding:"8px 12px",background:"#f9fafb",borderRadius:8,borderLeft:`3px solid ${humCol}`,fontSize:12,color:"#6b7280"}}>{HUM_LABELS[Math.min(Math.floor(humanizer/2),5)]}</div>
+        </Card>
+        {/* Grammar */}
+        <Card title="📝 Grammar Settings">
+          {[{label:"Spelling Mistakes",val:spell,set:setSpell},{label:"Comma Errors",val:comma,set:setComma}].map(({label,val,set})=>(
+            <div key={label} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #f3f4f6"}}>
+              <div style={{fontSize:13,fontWeight:500,color:"#374151"}}>{label} <span style={{fontSize:11,color:"#9ca3af"}}>({val===0?"none":val+" inserted"})</span></div>
+              <div style={{display:"flex",alignItems:"center",border:"1.5px solid #e5e7eb",borderRadius:20,overflow:"hidden",background:"#f9fafb"}}>
+                <button onClick={()=>set(v=>Math.max(0,v-1))} style={{width:30,height:30,fontSize:16,color:"#6b7280"}}>−</button>
+                <span style={{width:26,textAlign:"center",fontWeight:700,fontSize:14,color:"#1a1814"}}>{val}</span>
+                <button onClick={()=>set(v=>Math.min(10,v+1))} style={{width:30,height:30,fontSize:16,color:"#6b7280"}}>+</button>
+              </div>
+            </div>
+          ))}
+        </Card>
+        {/* Citations */}
+        <Card title="📚 Citations">
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <span style={{fontSize:13,color:"#374151"}}>Include academic citations</span>
+            <div style={{display:"flex",alignItems:"center",gap:8,cursor:"pointer"}} onClick={()=>setCitOn(v=>!v)}>
+              <div style={{width:42,height:22,background:citOn?"#2d6a4f":"#d1d5db",borderRadius:11,position:"relative",transition:"background .2s"}}>
+                <div style={{position:"absolute",top:2,left:citOn?20:2,width:18,height:18,background:"white",borderRadius:"50%",transition:"left .2s",boxShadow:"0 1px 4px rgba(0,0,0,.15)"}}/>
+              </div>
+              <span style={{fontSize:13,fontWeight:600,color:citOn?"#2d6a4f":"#9ca3af"}}>{citOn?"On":"Off"}</span>
+            </div>
+          </div>
+          {citOn && <div style={{marginTop:12}}><Pill opts={CW_CIT} val={citStyle} set={setCitStyle}/></div>}
+        </Card>
+        {/* Topic + file */}
+        <Card title="✏️ Topic / Instructions">
+          <textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Enter your essay topic, prompt, or specific instructions…" rows={4} style={{width:"100%",padding:"10px 12px",border:"1.5px solid #e5e7eb",borderRadius:8,background:"#f9fafb",fontSize:14,lineHeight:1.6,color:"#1a1814",outline:"none",transition:"border-color .2s"}} onFocus={e=>e.target.style.borderColor="#2d6a4f"} onBlur={e=>e.target.style.borderColor="#e5e7eb"}/>
+          <div onClick={()=>fileRef.current?.click()} style={{marginTop:10,border:"2px dashed #d1d5db",borderRadius:10,padding:"14px",textAlign:"center",cursor:"pointer",background:"#f9fafb",transition:"all .2s"}} onMouseOver={e=>e.currentTarget.style.borderColor="#2d6a4f"} onMouseOut={e=>e.currentTarget.style.borderColor="#d1d5db"}>
+            <input ref={fileRef} type="file" multiple accept=".pdf,.txt,.doc,.docx,.jpg,.jpeg,.png" style={{display:"none"}} onChange={e=>{const f=Array.from(e.target.files||[]);setFiles(prev=>[...prev,...f].slice(0,5));}}/>
+            <div style={{fontSize:18,marginBottom:4}}>📎</div>
+            <div style={{fontSize:12,fontWeight:600,color:"#6b7280"}}>Attach files (optional) — PDF, TXT, DOCX, images · Max 5</div>
+          </div>
+          {files.length>0 && (
+            <div style={{marginTop:8,display:"flex",flexDirection:"column",gap:6}}>
+              {files.map((f,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"7px 12px",background:"white",border:"1px solid #e5e7eb",borderRadius:8,fontSize:12}}>
+                <span style={{flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",fontWeight:500}}>{f.name}</span>
+                <span style={{color:"#9ca3af",flexShrink:0}}>{(f.size/1024).toFixed(0)}KB</span>
+                <button onClick={()=>setFiles(prev=>prev.filter((_,j)=>j!==i))} style={{color:"#9ca3af",fontSize:16}}>×</button>
+              </div>)}
+            </div>
+          )}
+        </Card>
+        {error && <div style={{padding:"12px 16px",background:"#fef2f2",border:"1px solid #fecaca",borderRadius:8,color:"#991b1b",fontSize:13}}>⚠️ {error}</div>}
+        <button onClick={generate} disabled={loading} style={{width:"100%",padding:"15px",background:loading?"#6b7280":"linear-gradient(135deg,#2d6a4f,#1b4332)",color:"white",borderRadius:12,fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8,boxShadow:"0 4px 20px rgba(27,67,50,.25)",opacity:loading?.7:1,transition:"all .2s"}}>
+          {loading?<><div className="spin-anim" style={{width:18,height:18,border:"2.5px solid rgba(255,255,255,.4)",borderTopColor:"white",borderRadius:"50%"}}/>Generating essay…</>:`✨ Generate Essay (costs ${CRAFTWRITE_COST} prompts)`}
+        </button>
+        {result && (
+          <div className="fade-up" style={{background:"white",border:"1px solid #e5e7eb",borderRadius:14,overflow:"hidden",boxShadow:"0 6px 32px rgba(0,0,0,.08)"}}>
+            <div style={{background:"linear-gradient(135deg,#2d6a4f,#1b4332)",color:"white",padding:"12px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+              <span style={{fontSize:13,fontWeight:700}}>✅ Essay Generated</span>
+              <div style={{display:"flex",gap:8}}>
+                <span style={{background:"rgba(255,255,255,.2)",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:600}}>{wordCount} words</span>
+                <span style={{background:"rgba(255,255,255,.2)",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:600}}>{level} · {style}</span>
+              </div>
+            </div>
+            <div style={{padding:"24px 28px"}}>
+              <h2 style={{fontFamily:"'Lora',Georgia,serif",fontSize:22,fontWeight:500,marginBottom:18,lineHeight:1.3,color:"#1a1814"}}>{result.title}</h2>
+              <div style={{fontFamily:"'Lora',Georgia,serif",fontSize:15,lineHeight:1.85,color:"#1a1814"}}>
+                {result.essay?.split("\n\n").filter(p=>p.trim()).map((p,i)=><p key={i} style={{marginBottom:"1.1em"}}>{p.trim()}</p>)}
+              </div>
+              {result.citations?.length>0 && (
+                <div style={{marginTop:24,paddingTop:18,borderTop:"1px solid #e5e7eb"}}>
+                  <h4 style={{fontFamily:"'Lora',serif",fontSize:15,fontWeight:500,marginBottom:12}}>{citStyle==="MLA"?"Works Cited":"References"}</h4>
+                  {result.citations.map((c,i)=><div key={i} style={{fontFamily:"'Lora',serif",fontSize:13,color:"#6b7280",lineHeight:1.6,paddingLeft:20,textIndent:"-20px",marginBottom:6}}>{c}</div>)}
+                </div>
+              )}
+            </div>
+            <div style={{padding:"12px 20px",background:"#f9fafb",borderTop:"1px solid #e5e7eb",display:"flex",gap:8,flexWrap:"wrap"}}>
+              <button onClick={()=>{const t=result.title+"\n\n"+result.essay+(result.citations?.length?"\n\n"+(citStyle==="MLA"?"Works Cited":"References")+"\n"+result.citations.join("\n"):"");navigator.clipboard.writeText(t).then(()=>alert("Copied!"));}} style={{padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,border:"1.5px solid #e5e7eb",background:"white",color:"#6b7280"}}>📋 Copy</button>
+              <button onClick={()=>{const t=result.title+"\n\n"+result.essay;const b=new Blob([t],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=(result.title||"essay").replace(/[^a-z0-9]/gi,"_").toLowerCase()+".txt";a.click();}} style={{padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,border:"1.5px solid #e5e7eb",background:"white",color:"#6b7280"}}>⬇️ Download .txt</button>
+              <button onClick={generate} style={{padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,border:"1.5px solid #e5e7eb",background:"white",color:"#6b7280"}}>↺ Regenerate</button>
+            </div>
+          </div>
+        )}
+        <div style={{background:"white",border:"1px dashed #d1d5db",borderRadius:12,padding:"16px",textAlign:"center",color:"#d1d5db",fontSize:12}}>Footer Advertisement · 728×90</div>
+      </main>
+
+      {/* Right ad */}
+      <div style={{width:120,flexShrink:0,padding:"14px 8px",display:"flex",flexDirection:"column",gap:10,borderLeft:"1px solid #e5e7eb",background:"white",overflowY:"auto"}}>
+        {[{e:"📝",l:"Essay Pro",s:"Templates",h:160},{e:"🖊️",l:"PaperHelper",s:"24/7 support",h:200}].map((a,i)=>(
+          <div key={i} style={{background:"#f9fafb",border:"1px solid #e5e7eb",borderRadius:10,padding:"10px 6px",textAlign:"center",minHeight:a.h,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:3}}>
+            <div style={{fontSize:9,color:"#9ca3af",textTransform:"uppercase",letterSpacing:1,fontWeight:600}}>Ad</div>
+            <div style={{fontSize:20,opacity:.22}}>{a.e}</div>
+            <div style={{fontSize:9,color:"#6b7280",lineHeight:1.4}}>{a.l}</div>
+            <div style={{fontSize:8,color:"#9ca3af"}}>{a.s}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── GOD(S)GPT ─────────────────────────────────────────────────
+const SACRED_TEXTS = [
+  {id:"bible",    label:"The Bible",         emoji:"✝️", color:"#7c3aed", scholar:"biblical scholar",                    citation:"Book Chapter:Verse",      inst:"Provide specific verse references (Book Chapter:Verse). Draw from Old and New Testament."},
+  {id:"quran",    label:"The Quran",          emoji:"☪️", color:"#059669", scholar:"Islamic scholar",                     citation:"Surah X:Ayah Y",          inst:"Provide Surah and Ayah references. Draw from Quran and classical Islamic scholarship."},
+  {id:"gita",     label:"Bhagavad Gita",      emoji:"🕉️", color:"#dc2626", scholar:"Hindu scholar specializing in the Bhagavad Gita", citation:"Chapter X, Verse Y", inst:"Provide chapter and verse references. Explain Sanskrit terms when relevant."},
+  {id:"dhammapada",label:"Dhammapada",        emoji:"☸️", color:"#6d28d9", scholar:"Buddhist scholar specializing in the Dhammapada", citation:"Verse X",      inst:"Reference specific verse numbers. Explain Pali terms."},
+  {id:"torah",    label:"The Torah",          emoji:"✡️", color:"#b45309", scholar:"Jewish Torah scholar",                citation:"Book Chapter:Verse",      inst:"Provide specific Book Chapter:Verse references from the Five Books of Moses."},
+  {id:"tao",      label:"Tao Te Ching",       emoji:"☯️", color:"#0f766e", scholar:"Taoist scholar",                     citation:"Chapter X",               inst:"Reference specific chapters. Note translation variations."},
+  {id:"tripitaka",label:"Tripitaka",           emoji:"☸️", color:"#4c1d95", scholar:"Buddhist scholar specializing in the Tripitaka", citation:"Nikaya/Sutta",   inst:"Reference specific pitakas, nikayas, and suttas."},
+  {id:"upanishads",label:"Upanishads",         emoji:"🔱", color:"#b91c1c", scholar:"Hindu scholar specializing in the Upanishads", citation:"Upanishad X:Y",   inst:"Reference the specific Upanishad and verse. Explain Brahman, Atman, Moksha."},
+  {id:"talmud",   label:"The Talmud",          emoji:"📜", color:"#0891b2", scholar:"Talmudic scholar",                   citation:"Tractate X:page",         inst:"Reference specific tractates and pages. Draw from both Mishnah and Gemara."},
+  {id:"zohar",    label:"Zohar",               emoji:"✡️", color:"#7c2d12", scholar:"Kabbalistic scholar",               citation:"Zohar Vol, page",          inst:"Reference specific volumes and pages. Explain Kabbalistic symbolism."},
+  {id:"all",      label:"All Texts (Compare)", emoji:"🌍", color:"#6366f1", scholar:"comparative religion scholar",        citation:"cross-text references",   inst:"Compare perspectives across multiple religious traditions. Note similarities and differences."},
+];
+
+const SAMPLE_Q = ["What does this text say about forgiveness?","Explain the concept of the afterlife","What teachings exist on compassion?","How is the divine described?","Explain the creation story","What guidance is given on prayer?"];
+
+function getGodsPrompt(textId) {
+  const t = SACRED_TEXTS.find(x=>x.id===textId) || SACRED_TEXTS[0];
+  return `You are an expert ${t.scholar} and academic. ${textId==="all"?"You have deep knowledge of all major world religious texts.":"You answer questions ONLY about "+t.label+". "+t.inst}\n\nIf a question is clearly unrelated to religious or philosophical texts, respond: "This AI only answers questions related to its intended religious text(s)."\n\nFormatting:\n- Use **bold** for important terms\n- Use • for bullet lists\n- Include citations like [${t.citation}]\n- Stay scholarly, neutral, respectful\n- End every response with:\n---\n*God(s)GPT provides AI-generated analysis. Responses may not represent official religious doctrine.*`;
+}
+
+function GodsGPT({ remaining, onUse }) {
+  const [selId,setSelId]=useState("bible");
+  const [messages,setMessages]=useState([]);
+  const [input,setInput]=useState("");
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState(null);
+  const [sidebarOpen,setSidebarOpen]=useState(true);
+  const endRef=useRef(null);
+  const inputRef=useRef(null);
+  const curText=SACRED_TEXTS.find(t=>t.id===selId)||SACRED_TEXTS[0];
+
+  useEffect(()=>{endRef.current?.scrollIntoView({behavior:"smooth"});},[messages,loading]);
+
+  const send=useCallback(async()=>{
+    if(!input.trim()||loading)return;
+    if(remaining<1){setError("Daily prompt limit reached. Please return tomorrow.");return;}
+    const userMsg={role:"user",content:input.trim()};
+    const newMsgs=[...messages,userMsg];
+    setMessages(newMsgs);setInput("");setError(null);setLoading(true);
+    try {
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:1200,system:getGodsPrompt(selId),messages:newMsgs.map(m=>({role:m.role,content:m.content}))})});
+      const data=await res.json();
+      if(!res.ok)throw new Error(data.error?.message||"API error");
+      const reply=data.content?.map(b=>b.text||"").join("")||"Could not generate a response. Please try again.";
+      setMessages(prev=>[...prev,{role:"assistant",content:reply}]);
+      onUse("godsgpt",1);
+    } catch(e){setMessages(prev=>[...prev,{role:"assistant",content:"⚠️ Error: "+e.message}]);}
+    setLoading(false);
+  },[input,messages,loading,selId,remaining,onUse]);
+
+  const renderMsg=(content)=>content.split('\n').map((line,i)=>{
+    if(line.startsWith('---'))return<hr key={i} style={{border:"none",borderTop:"1px solid rgba(255,255,255,.1)",margin:"10px 0"}}/>;
+    if(line.trim()==='')return<br key={i}/>;
+    const isBullet=line.trim().startsWith('•')||line.trim().startsWith('- ');
+    const parts=line.replace(/^[•\-]\s*/,'').split(/(\*\*[^*]+\*\*|\[[^\]]+\])/g).map((p,j)=>{
+      if(p.startsWith('**')&&p.endsWith('**'))return<strong key={j} style={{color:"#c4b5fd"}}>{p.slice(2,-2)}</strong>;
+      if(p.startsWith('[')&&p.endsWith(']'))return<code key={j} style={{background:"rgba(99,102,241,.25)",color:"#a78bfa",padding:"1px 6px",borderRadius:4,fontSize:"0.85em"}}>{p.slice(1,-1)}</code>;
+      return p;
+    });
+    return isBullet?<div key={i} style={{display:"flex",gap:8,marginBottom:4,paddingLeft:8}}><span style={{color:"#a78bfa",flexShrink:0}}>◆</span><span>{parts}</span></div>:<p key={i} style={{margin:"2px 0",lineHeight:1.7}}>{parts}</p>;
+  });
+
+  return (
+    <div style={{display:"flex",height:"100%",background:"#0a0f1e",color:"#e2e8f0",overflow:"hidden",fontFamily:"'Lora',Georgia,serif"}}>
+      {/* Sidebar */}
+      {sidebarOpen && (
+        <aside style={{width:220,flexShrink:0,background:"#111827",borderRight:"1px solid rgba(255,255,255,.07)",display:"flex",flexDirection:"column",overflow:"hidden"}}>
+          <div style={{padding:"12px 10px 8px",fontSize:10,color:"#475569",textTransform:"uppercase",letterSpacing:"0.12em",fontFamily:"'DM Mono',monospace"}}>Sacred Texts</div>
+          <div style={{flex:1,overflowY:"auto",padding:"0 8px 12px"}}>
+            {SACRED_TEXTS.map(t=>(
+              <button key={t.id} onClick={()=>{setSelId(t.id);setMessages([]);}} style={{width:"100%",display:"flex",alignItems:"center",gap:8,padding:"9px 10px",borderRadius:8,border:"none",cursor:"pointer",background:selId===t.id?t.color+"22":"transparent",borderLeft:selId===t.id?`3px solid ${t.color}`:"3px solid transparent",textAlign:"left",transition:"all .15s",marginBottom:2}}>
+                <span style={{fontSize:14}}>{t.emoji}</span>
+                <div>
+                  <div style={{fontSize:12,fontWeight:selId===t.id?700:400,color:selId===t.id?"#e2e8f0":"#94a3b8"}}>{t.label}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+          <div style={{padding:"10px",borderTop:"1px solid rgba(255,255,255,.07)"}}>
+            <div style={{background:"rgba(255,255,255,.03)",border:"1px dashed rgba(255,255,255,.08)",borderRadius:10,padding:"12px",textAlign:"center",fontSize:9,color:"rgba(255,255,255,.2)"}}>Ad Space · 200×200</div>
+          </div>
+        </aside>
+      )}
+      {/* Chat area */}
+      <div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+        <div style={{padding:"10px 16px",background:"#111827",borderBottom:"1px solid rgba(255,255,255,.07)",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <button onClick={()=>setSidebarOpen(v=>!v)} style={{padding:"6px",borderRadius:8,color:"#64748b"}}>☰</button>
+            <span style={{fontSize:16}}>{curText.emoji}</span>
+            <div>
+              <div style={{fontSize:14,fontWeight:700,color:"#e2e8f0"}}>{curText.label}</div>
+              <div style={{fontSize:10,color:"#475569",fontFamily:"'DM Mono',monospace"}}>God(s)GPT · Scholarly AI Analysis</div>
+            </div>
+          </div>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+            <PromptCounter remaining={remaining} cost={1}/>
+            <button onClick={()=>{setMessages([]);setError(null);}} style={{fontSize:11,color:"#475569",padding:"5px 10px",borderRadius:8,border:"1px solid rgba(255,255,255,.07)"}}>New Chat</button>
+          </div>
+        </div>
+        {/* Messages */}
+        <div style={{flex:1,overflowY:"auto",padding:"20px 16px",display:"flex",flexDirection:"column",gap:14}}>
+          {messages.length===0&&(
+            <div style={{textAlign:"center",padding:"40px 20px"}}>
+              <div style={{fontSize:44,marginBottom:12}}>{curText.emoji}</div>
+              <div style={{fontSize:13,color:curText.color,fontWeight:600,marginBottom:6,fontFamily:"'DM Mono',monospace"}}>{curText.label}</div>
+              <h3 style={{fontSize:20,fontWeight:600,marginBottom:16,color:"#e2e8f0"}}>What would you like to explore?</h3>
+              <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"center",maxWidth:560,margin:"0 auto"}}>
+                {SAMPLE_Q.map((s,i)=><button key={i} onClick={()=>{setInput(s);inputRef.current?.focus();}} style={{padding:"8px 14px",borderRadius:20,border:`1px solid ${curText.color}44`,background:curText.color+"12",color:"#a5b4fc",fontSize:12,transition:"all .2s",cursor:"pointer"}}>{s}</button>)}
+              </div>
+            </div>
+          )}
+          {messages.map((m,i)=>(
+            <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start"}}>
+              <div style={{maxWidth:"78%",padding:"12px 16px",borderRadius:14,background:m.role==="user"?"rgba(99,102,241,.2)":"#12121a",border:m.role==="user"?`1px solid ${curText.color}44`:"1px solid rgba(255,255,255,.06)",fontSize:14,lineHeight:1.7,color:"#e2e8f0"}}>
+                {m.role==="assistant"?renderMsg(m.content):m.content}
+              </div>
+            </div>
+          ))}
+          {loading&&<div style={{display:"flex"}}><div className="pulse-anim" style={{padding:"12px 20px",borderRadius:14,background:"#12121a",border:"1px solid rgba(255,255,255,.06)",color:curText.color,fontSize:18}}>⋯</div></div>}
+          {error&&<div style={{padding:"10px 14px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,color:"#f87171",fontSize:13}}>⚠️ {error}</div>}
+          <div ref={endRef}/>
+        </div>
+        {/* Input */}
+        <div style={{padding:"12px 16px",background:"#111827",borderTop:"1px solid rgba(255,255,255,.07)"}}>
+          <div style={{display:"flex",gap:8,background:"#1a2332",borderRadius:14,padding:"10px 12px",border:"1px solid rgba(255,255,255,.08)",alignItems:"flex-end"}}>
+            <textarea ref={inputRef} value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}}} placeholder={`Ask about ${curText.label}…`} rows={1} style={{flex:1,background:"transparent",color:"#e2e8f0",fontSize:"0.92rem",maxHeight:120,overflowY:"auto",outline:"none",border:"none",lineHeight:1.6}} onInput={e=>{e.target.style.height="auto";e.target.style.height=Math.min(e.target.scrollHeight,120)+"px";}}/>
+            <button onClick={send} disabled={!input.trim()||loading} style={{padding:"8px 18px",borderRadius:10,background:input.trim()&&!loading?`linear-gradient(135deg,${curText.color},#a78bfa)`:"rgba(255,255,255,.1)",color:"white",fontSize:13,fontWeight:600,transition:"all .2s",fontFamily:"'DM Mono',monospace",flexShrink:0}}>Send</button>
+          </div>
+          <div style={{fontSize:10,color:"#334155",textAlign:"right",marginTop:5,fontFamily:"'DM Mono',monospace"}}>Responses may not represent official religious doctrine</div>
+        </div>
+      </div>
+      {/* Right ad */}
+      <aside style={{width:160,flexShrink:0,background:"#111827",borderLeft:"1px solid rgba(255,255,255,.07)",padding:"16px 10px",display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:9,color:"rgba(255,255,255,.15)",textTransform:"uppercase",letterSpacing:2,textAlign:"center"}}>Sponsored</div>
+        <div style={{flex:1,background:"rgba(255,255,255,.02)",border:"1px dashed rgba(255,255,255,.07)",borderRadius:10,display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,.1)",fontSize:10,textAlign:"center",padding:8}}>Ad space available</div>
+      </aside>
+    </div>
+  );
+}
+
+// ─── DAILY PUZZLE AI ───────────────────────────────────────────
+const PTYPES=[{id:"logic",label:"Logic",emoji:"🧠",color:"#6c63ff"},{id:"math",label:"Math",emoji:"🔢",color:"#f59e0b"},{id:"word",label:"Word",emoji:"📝",color:"#10b981"},{id:"riddle",label:"Riddle",emoji:"🤔",color:"#ec4899"},{id:"lateral",label:"Lateral",emoji:"💭",color:"#8b5cf6"},{id:"pattern",label:"Pattern",emoji:"🔍",color:"#06b6d4"},{id:"random",label:"Random",emoji:"🎲",color:"#ff6584"}];
+const DLABELS=["","Trivial","Easy","Easy","Medium","Medium","Medium","Hard","Hard","Expert","Genius"];
+const FAKE_NAMES=["Alex","Jamie","Taylor","Jordan","Casey","Morgan","Riley","Quinn","Drew","Avery"];
+const FAKE_AVS=["🦊","🐼","🦁","🐯","🦋","🦅","🐸","🦝","🐨","🦜"];
+
+function getToday(){return new Date().toISOString().split("T")[0];}
+function getDateKey(offset){const d=new Date();d.setDate(d.getDate()+offset);return d.toISOString().split("T")[0];}
+function fmtTime(ms){const s=Math.floor(ms/1000);return s<60?s+"s":Math.floor(s/60)+"m "+s%60+"s";}
+function fakeLeaderboard(){return Array.from({length:8+Math.floor(Math.random()*4)},(_, i)=>({name:FAKE_NAMES[i%FAKE_NAMES.length],time:Math.floor((20+Math.random()*200)*1000),avatar:FAKE_AVS[i%FAKE_AVS.length]})).sort((a,b)=>a.time-b.time);}
+
+function DailyPuzzleAI({ remaining, onUse }) {
+  const [puzzle,setPuzzle]=useState(null);
+  const [loading,setLoading]=useState(false);
+  const [answer,setAnswer]=useState("");
+  const [feedback,setFeedback]=useState(null);
+  const [hintOpen,setHintOpen]=useState(false);
+  const [answerOpen,setAnswerOpen]=useState(false);
+  const [hasSolved,setHasSolved]=useState(false);
+  const [solveTime,setSolveTime]=useState(null);
+  const [streak,setStreak]=useState(0);
+  const [bestStreak,setBestStreak]=useState(0);
+  const [totalSolved,setTotalSolved]=useState(0);
+  const [selType,setSelType]=useState("random");
+  const [leaderboard,setLeaderboard]=useState([]);
+  const [username,setUsername]=useState("You");
+  const [nameInput,setNameInput]=useState("");
+  const [tab,setTab]=useState("puzzle");
+  const [toast,setToast]=useState(null);
+  const [countdown,setCountdown]=useState("");
+  const [error,setError]=useState(null);
+  const startRef=useRef(null);
+  const inputRef=useRef(null);
+
+  useEffect(()=>{
+    try{
+      setStreak(JSON.parse(localStorage.getItem("dpai_streak")||"0"));
+      setBestStreak(JSON.parse(localStorage.getItem("dpai_best")||"0"));
+      setTotalSolved(JSON.parse(localStorage.getItem("dpai_total")||"0"));
+      setUsername(JSON.parse(localStorage.getItem("dpai_user")||'"You"'));
+      let lb=JSON.parse(localStorage.getItem("dpai_lb_"+getToday())||"null");
+      if(!lb){lb=fakeLeaderboard();localStorage.setItem("dpai_lb_"+getToday(),JSON.stringify(lb));}
+      setLeaderboard(lb);
+      const cached=JSON.parse(localStorage.getItem("dpai_puzzle_"+getToday())||"null");
+      if(cached){setPuzzle(cached);const sv=localStorage.getItem("dpai_solved_"+getToday());if(sv){setHasSolved(true);setSolveTime(JSON.parse(sv).time||0);}}
+    }catch{}
+  },[]);
+
+  useEffect(()=>{
+    const tick=()=>{const now=new Date();const tom=new Date(now);tom.setDate(tom.getDate()+1);tom.setHours(0,0,0,0);const d=tom-now;const h=Math.floor(d/3600000);const m=Math.floor((d%3600000)/60000);const s=Math.floor((d%60000)/1000);setCountdown(`${String(h).padStart(2,"0")}h ${String(m).padStart(2,"0")}m ${String(s).padStart(2,"0")}s`);};
+    tick();const id=setInterval(tick,1000);return()=>clearInterval(id);
+  },[]);
+
+  const showToast=(msg)=>{setToast(msg);setTimeout(()=>setToast(null),3000);};
+
+  const generate=useCallback(async()=>{
+    if(remaining<1){setError("Daily prompt limit reached. Please return tomorrow.");return;}
+    setError(null);setLoading(true);setPuzzle(null);setAnswer("");setFeedback(null);setHintOpen(false);setAnswerOpen(false);setHasSolved(false);setSolveTime(null);
+    const ptype=selType==="random"?["Logic","Math","Word","Riddle","Lateral","Pattern"][Math.floor(Math.random()*6)]:PTYPES.find(t=>t.id===selType)?.label;
+    const diff=Math.floor(Math.random()*10)+1;
+    const prompt=`Generate a ${DLABELS[diff]} difficulty ${ptype} puzzle. Today: ${getToday()}.\n\nReturn ONLY valid JSON (no markdown):\n{"title":"...","type":"${ptype}","difficulty":${diff},"question":"Full puzzle question (use \\n for line breaks)","hint":"Helpful hint (not the answer)","answer":"Complete answer with brief explanation"}\n\nRules: must have a definitive answer, appropriate for adults, genuinely creative. Difficulty ${diff}/10: ${diff<=3?"easy":diff<=6?"moderate challenge":diff<=8?"hard":"expert level only"}.`;
+    try {
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:800,messages:[{role:"user",content:prompt}]})});
+      const data=await res.json();
+      if(!res.ok)throw new Error(data.error?.message||"API error");
+      const raw=data.content?.map(b=>b.text||"").join("").replace(/```json|```/g,"").trim();
+      const p=JSON.parse(raw);
+      p.totalAttempts=Math.floor(Math.random()*800)+100;
+      p.totalSolves=Math.floor(p.totalAttempts*(0.2+Math.random()*0.6));
+      localStorage.setItem("dpai_puzzle_"+getToday(),JSON.stringify(p));
+      setPuzzle(p);startRef.current=Date.now();
+      onUse("puzzle",1);
+    } catch(e){setError("Failed to generate puzzle. Try again.");}
+    setLoading(false);
+  },[selType,remaining,onUse]);
+
+  const submit=()=>{
+    if(!puzzle||hasSolved)return;
+    const ua=answer.trim().toLowerCase();
+    const ca=puzzle.answer.toLowerCase();
+    const words=ca.split(/\s+/).filter(w=>w.length>3);
+    const correct=ca.includes(ua)||ua.includes(ca.split(".")[0].toLowerCase().trim())||(words.length>0&&words.some(w=>ua.includes(w)));
+    if(correct){
+      const elapsed=Date.now()-(startRef.current||Date.now());
+      setHasSolved(true);setSolveTime(elapsed);setFeedback("correct");
+      try{
+        localStorage.setItem("dpai_solved_"+getToday(),JSON.stringify({time:elapsed}));
+        const last=localStorage.getItem("dpai_last");
+        let s=JSON.parse(localStorage.getItem("dpai_streak")||"0");
+        let b=JSON.parse(localStorage.getItem("dpai_best")||"0");
+        let tot=JSON.parse(localStorage.getItem("dpai_total")||"0");
+        if(last===getDateKey(-1))s++;else if(last!==getToday())s=1;
+        if(s>b)b=s;tot++;
+        localStorage.setItem("dpai_streak",JSON.stringify(s));localStorage.setItem("dpai_best",JSON.stringify(b));localStorage.setItem("dpai_total",JSON.stringify(tot));localStorage.setItem("dpai_last",getToday());
+        setStreak(s);setBestStreak(b);setTotalSolved(tot);
+        const lb=[...leaderboard.filter(e=>!e.isYou),{name:username,time:elapsed,avatar:"⭐",isYou:true}].sort((a,b)=>a.time-b.time);
+        setLeaderboard(lb);localStorage.setItem("dpai_lb_"+getToday(),JSON.stringify(lb));
+      }catch{}
+      showToast(`🎉 Solved in ${fmtTime(elapsed)}!`);
+    }else{setFeedback("wrong");setTimeout(()=>setFeedback(null),2000);}
+  };
+
+  const diffCol=puzzle?(puzzle.difficulty<=3?"#43e97b":puzzle.difficulty<=6?"#ffd166":puzzle.difficulty<=8?"#ff9933":"#ff4444"):"#6c63ff";
+  const solveRate=puzzle?Math.round((puzzle.totalSolves/puzzle.totalAttempts)*100):0;
+  const curType=PTYPES.find(t=>puzzle&&t.label.toLowerCase()===puzzle.type?.toLowerCase().split(" ")[0])||PTYPES[0];
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",height:"100%",background:"#0a0a0f",color:"#e8e8f0",overflow:"hidden",fontFamily:"'DM Mono',monospace"}}>
+      <div style={{position:"fixed",inset:0,background:"radial-gradient(ellipse 60% 40% at 20% 20%,rgba(108,99,255,.07) 0%,transparent 70%),radial-gradient(ellipse 50% 60% at 80% 80%,rgba(255,101,132,.05) 0%,transparent 70%)",pointerEvents:"none",zIndex:0}}/>
+      {/* Header */}
+      <header style={{position:"relative",zIndex:10,background:"rgba(10,10,15,.95)",borderBottom:"1px solid #2a2a3d",padding:"0 20px",height:58,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <div style={{width:34,height:34,background:"linear-gradient(135deg,#6c63ff,#ff6584)",borderRadius:10,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16}}>🧩</div>
+          <div>
+            <div style={{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:16,background:"linear-gradient(135deg,#6c63ff,#a78bfa)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>Daily Puzzle AI</div>
+            <div style={{fontSize:9,color:"#6b6b85"}}>Next puzzle in {countdown}</div>
+          </div>
+        </div>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <div style={{display:"flex",gap:8}}>
+            {[["🔥",streak,"streak"],["🏆",bestStreak,"best"],["✅",totalSolved,"solved"]].map(([icon,val,label])=>(
+              <div key={label} style={{textAlign:"center",padding:"4px 10px",background:"#1a1a26",border:"1px solid #2a2a3d",borderRadius:20}}>
+                <span style={{fontSize:11}}>{icon} <span style={{fontFamily:"'Syne',sans-serif",fontWeight:700,color:"#e8e8f0"}}>{val}</span> <span style={{fontSize:9,color:"#6b6b85"}}>{label}</span></span>
+              </div>
+            ))}
+          </div>
+          <PromptCounter remaining={remaining} cost={1}/>
+        </div>
+      </header>
+      {/* Tabs */}
+      <div style={{position:"relative",zIndex:5,display:"flex",borderBottom:"1px solid #2a2a3d",background:"#0d0d14",flexShrink:0}}>
+        {[["puzzle","🧩 Puzzle"],["stats","📊 Stats"],["archive","📅 Archive"]].map(([id,label])=>(
+          <button key={id} onClick={()=>setTab(id)} style={{padding:"12px 20px",fontSize:12,fontWeight:600,color:tab===id?"#6c63ff":"#6b6b85",borderBottom:tab===id?"2px solid #6c63ff":"2px solid transparent",transition:"all .2s"}}>{label}</button>
+        ))}
+      </div>
+      <div style={{flex:1,overflowY:"auto",position:"relative",zIndex:1}}>
+        {tab==="puzzle" && (
+          <div style={{maxWidth:680,margin:"0 auto",padding:"20px 16px",display:"flex",flexDirection:"column",gap:16}}>
+            {/* Type buttons */}
+            <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+              {PTYPES.map(p=><button key={p.id} onClick={()=>setSelType(p.id)} style={{padding:"6px 14px",borderRadius:20,fontSize:11,border:`1.5px solid ${selType===p.id?p.color:"#2a2a3d"}`,color:selType===p.id?p.color:"#6b6b85",background:selType===p.id?p.color+"18":"transparent",fontWeight:selType===p.id?700:400,transition:"all .15s"}}>{p.emoji} {p.label}</button>)}
+              <button onClick={generate} disabled={loading} style={{marginLeft:"auto",padding:"6px 16px",borderRadius:20,fontSize:11,background:"linear-gradient(135deg,#6c63ff,#8b5cf6)",color:"white",fontWeight:600,display:"flex",alignItems:"center",gap:6,opacity:loading?.6:1}}>
+                {loading?<span className="spin-anim" style={{width:12,height:12,border:"2px solid rgba(255,255,255,.3)",borderTopColor:"white",borderRadius:"50%",display:"inline-block"}}/>:"↺"} New Puzzle
+              </button>
+            </div>
+            {error&&<div style={{padding:"10px 14px",background:"rgba(239,68,68,.1)",border:"1px solid rgba(239,68,68,.3)",borderRadius:8,color:"#f87171",fontSize:12}}>⚠️ {error}</div>}
+            {loading && (
+              <div style={{background:"#12121a",border:"1px solid #2a2a3d",borderRadius:20,padding:"40px",textAlign:"center"}}>
+                <div className="spin-anim" style={{width:40,height:40,border:"3px solid #2a2a3d",borderTopColor:"#6c63ff",borderRadius:"50%",margin:"0 auto 14px"}}/>
+                <div style={{color:"#6b6b85",fontSize:13}}>Generating puzzle…</div>
+              </div>
+            )}
+            {puzzle&&!loading&&(
+              <div className="fade-up" style={{background:"#12121a",border:"1px solid #2a2a3d",borderRadius:20,overflow:"hidden",boxShadow:"0 0 40px rgba(108,99,255,.08)"}}>
+                <div style={{height:3,background:"linear-gradient(90deg,#6c63ff,#ff6584,#43e97b)"}}/>
+                <div style={{padding:"22px 26px"}}>
+                  <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14,flexWrap:"wrap",gap:8}}>
+                    <div style={{display:"flex",gap:6}}>
+                      <span style={{background:"rgba(108,99,255,.12)",border:"1px solid rgba(108,99,255,.25)",borderRadius:20,padding:"3px 10px",fontSize:11,color:"#6c63ff"}}>{curType?.emoji} {puzzle.type}</span>
+                      <span style={{background:"rgba(108,99,255,.12)",border:"1px solid rgba(108,99,255,.25)",borderRadius:20,padding:"3px 10px",fontSize:11,color:diffCol}}>{DLABELS[puzzle.difficulty]||"Medium"} · {puzzle.difficulty}/10</span>
+                    </div>
+                    <div style={{display:"flex",alignItems:"center",gap:8,fontSize:10,color:"#6b6b85"}}>
+                      <div style={{width:80,height:4,background:"#2a2a3d",borderRadius:4,overflow:"hidden"}}><div style={{height:"100%",width:solveRate+"%",background:"linear-gradient(90deg,#43e97b,#6c63ff)"}}/>
+                      </div>
+                      {solveRate}% solve rate
+                    </div>
+                  </div>
+                  <h2 style={{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:20,lineHeight:1.2,marginBottom:14}}>{puzzle.title}</h2>
+                  <div style={{background:"#1a1a26",border:"1px solid #2a2a3d",borderRadius:12,padding:"16px",fontSize:14,lineHeight:1.75,whiteSpace:"pre-wrap",marginBottom:14}}>{puzzle.question}</div>
+                  {/* Hint */}
+                  <button onClick={()=>setHintOpen(v=>!v)} style={{fontSize:12,color:"#ffd166",background:"rgba(255,209,102,.08)",border:"1px solid rgba(255,209,102,.2)",borderRadius:8,padding:"6px 12px",marginBottom:8}}>💡 {hintOpen?"Hide":"Show"} Hint</button>
+                  {hintOpen&&<div style={{marginBottom:12,padding:"10px 14px",background:"rgba(255,209,102,.07)",border:"1px solid rgba(255,209,102,.2)",borderRadius:10,fontSize:13,color:"#ffe08a",lineHeight:1.6}}>💡 {puzzle.hint}</div>}
+                  {/* Reveal answer */}
+                  <button onClick={()=>setAnswerOpen(v=>!v)} style={{fontSize:12,color:"#a78bfa",background:"rgba(108,99,255,.08)",border:"1px solid rgba(108,99,255,.2)",borderRadius:8,padding:"6px 12px",marginBottom:8}}>🔍 {answerOpen?"Hide":"Reveal"} Answer</button>
+                  {answerOpen&&<div style={{marginBottom:12,padding:"10px 14px",background:"rgba(108,99,255,.07)",border:"1px solid rgba(108,99,255,.2)",borderRadius:10,fontSize:13,color:"#c4b5fd",lineHeight:1.6}}>✅ {puzzle.answer}</div>}
+                </div>
+                {/* Submit */}
+                <div style={{padding:"18px 26px",background:"#0f0f18",borderTop:"1px solid #2a2a3d"}}>
+                  {hasSolved?(
+                    <div style={{padding:"12px 16px",background:"rgba(67,233,123,.1)",border:"1px solid rgba(67,233,123,.3)",borderRadius:10,color:"#43e97b",fontSize:13,textAlign:"center"}}>
+                      🎉 Solved in <strong>{fmtTime(solveTime)}</strong>! Come back tomorrow.
+                    </div>
+                  ):(
+                    <>
+                      <div style={{fontSize:12,fontWeight:600,marginBottom:10,color:"#6b6b85"}}>⌨️ Submit Your Answer</div>
+                      <div style={{display:"flex",gap:8}}>
+                        <input ref={inputRef} value={answer} onChange={e=>setAnswer(e.target.value)} onKeyDown={e=>e.key==="Enter"&&submit()} placeholder="Type your answer…" style={{flex:1,background:"#1a1a26",border:`1px solid ${feedback==="wrong"?"#ff4444":"#2a2a3d"}`,borderRadius:10,padding:"10px 14px",color:"#e8e8f0",fontSize:13,outline:"none"}}/>
+                        <button onClick={submit} style={{background:"linear-gradient(135deg,#6c63ff,#8b5cf6)",borderRadius:10,padding:"10px 20px",color:"white",fontSize:12,fontWeight:700}}>Submit →</button>
+                      </div>
+                      {feedback==="wrong"&&<div style={{marginTop:8,padding:"8px 12px",background:"rgba(255,101,132,.1)",border:"1px solid rgba(255,101,132,.3)",borderRadius:8,color:"#ff6584",fontSize:12}}>❌ Not quite — try again or use the hint!</div>}
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+            {/* Leaderboard */}
+            {leaderboard.length>0&&(
+              <div style={{background:"#12121a",border:"1px solid #2a2a3d",borderRadius:16,padding:"18px"}}>
+                <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:13,marginBottom:12}}>🏅 Top Solvers Today</div>
+                {leaderboard.slice(0,8).map((e,i)=>(
+                  <div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",borderRadius:10,marginBottom:4,background:e.isYou?"rgba(255,209,102,.06)":i===0?"rgba(255,209,102,.04)":"transparent",border:e.isYou?"1px solid rgba(255,209,102,.2)":"1px solid transparent"}}>
+                    <div style={{width:24,textAlign:"center",fontSize:13,fontFamily:"'Syne',sans-serif",fontWeight:700,color:i===0?"#ffd166":i===1?"#c0c0c0":i===2?"#cd7f32":"#6b6b85"}}>{i===0?"🥇":i===1?"🥈":i===2?"🥉":i+1}</div>
+                    <div style={{width:28,height:28,borderRadius:"50%",background:e.isYou?"#ffd16640":"rgba(108,99,255,.3)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:13}}>{e.avatar||e.name[0]}</div>
+                    <div style={{flex:1,fontSize:12,fontWeight:500}}>{e.name}{e.isYou&&<span style={{color:"#ffd166",fontSize:9,marginLeft:6}}>(you)</span>}</div>
+                    <div style={{fontSize:11,color:"#6c63ff"}}>{fmtTime(e.time)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {tab==="stats"&&(
+          <div style={{maxWidth:560,margin:"0 auto",padding:"24px 16px",display:"flex",flexDirection:"column",gap:16}}>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12}}>
+              {[["🔥",streak,"CURRENT STREAK"],["🏆",bestStreak,"BEST STREAK"],["✅",totalSolved,"TOTAL SOLVED"]].map(([icon,val,label])=>(
+                <div key={label} style={{background:"#12121a",border:"1px solid #2a2a3d",borderRadius:14,padding:"18px 10px",textAlign:"center"}}>
+                  <div style={{fontSize:20,marginBottom:6}}>{icon}</div>
+                  <div style={{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:26,color:"#6c63ff"}}>{val}</div>
+                  <div style={{fontSize:9,color:"#6b6b85",marginTop:4,letterSpacing:"0.5px"}}>{label}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{background:"#12121a",border:"1px solid #2a2a3d",borderRadius:14,padding:"18px"}}>
+              <div style={{fontSize:12,fontWeight:700,marginBottom:12}}>👤 Your Profile</div>
+              <div style={{display:"flex",gap:8}}>
+                <input value={nameInput||username} onChange={e=>setNameInput(e.target.value)} placeholder="Display name" style={{flex:1,background:"#1a1a26",border:"1px solid #2a2a3d",borderRadius:8,padding:"8px 12px",color:"#e8e8f0",fontSize:12,outline:"none"}}/>
+                <button onClick={()=>{const n=(nameInput||username).trim();if(n){setUsername(n);try{localStorage.setItem("dpai_user",JSON.stringify(n));}catch{}showToast(`👤 Saved as "${n}"`);setNameInput("");}}} style={{padding:"8px 16px",background:"linear-gradient(135deg,#6c63ff,#8b5cf6)",borderRadius:8,color:"white",fontSize:12,fontWeight:600}}>Save</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {tab==="archive"&&(
+          <div style={{maxWidth:560,margin:"0 auto",padding:"24px 16px"}}>
+            <div style={{fontSize:13,fontWeight:700,marginBottom:14}}>📅 Last 7 Days</div>
+            {Array.from({length:7},(_,i)=>{
+              const dk=getDateKey(-i);
+              let sv=null,hp=null;
+              try{sv=JSON.parse(localStorage.getItem("dpai_solved_"+dk));hp=!!localStorage.getItem("dpai_puzzle_"+dk);}catch{}
+              return(
+                <div key={dk} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:"#12121a",border:`1px solid ${dk===getToday()?"#6c63ff44":"#2a2a3d"}`,borderRadius:12,marginBottom:8,cursor:hp?"pointer":"default",opacity:hp?1:.4}} onClick={()=>{if(hp){try{const p=JSON.parse(localStorage.getItem("dpai_puzzle_"+dk));setPuzzle(p);setTab("puzzle");}catch{}}}}>
+                  <div style={{fontSize:16}}>{sv?"✅":hp?"🔓":"🔒"}</div>
+                  <div style={{flex:1}}>
+                    <div style={{fontSize:12,fontWeight:600}}>{i===0?"Today":new Date(dk+"T12:00:00").toLocaleDateString("en-US",{weekday:"long",month:"short",day:"numeric"})}</div>
+                    {sv&&<div style={{fontSize:10,color:"#43e97b",marginTop:2}}>Solved in {fmtTime(sv.time)}</div>}
+                  </div>
+                  {hp&&<div style={{fontSize:10,color:"#6b6b85"}}>→</div>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {toast&&<div style={{position:"fixed",bottom:24,left:"50%",transform:"translateX(-50%)",background:"#1a1a26",border:"1px solid #2a2a3d",borderRadius:10,padding:"10px 20px",fontSize:12,fontWeight:500,zIndex:999,animation:"toastIn .3s ease forwards",whiteSpace:"nowrap",boxShadow:"0 8px 30px rgba(0,0,0,.4)"}}>{toast}</div>}
+    </div>
+  );
+}
+
+// ─── SOMEBODY COOKED HERE ──────────────────────────────────────
+const SC_CUISINES=["Mexican","Chinese","Italian","Japanese","Indian","Thai","French","Mediterranean","Spanish","Middle Eastern","American","Korean","Vietnamese","Greek","German","Caribbean","African","Fusion","Bakery / Bread","Pizza"];
+const SC_MEALS=["Breakfast","Brunch","Lunch","Linner","Dinner","Dessert","Snack"];
+const SC_DIET=["Vegetarian","Vegan","Gluten Free","Dairy Free","Nut Free","Halal","Kosher","Keto","Low Carb","Low Sodium","Paleo"];
+const SC_METH=["Baking","Grilling","Frying","Roasting","Steaming","Slow Cooking","Pressure Cooking","Sauteing","Boiling","Air Frying","Smoking","No Cook"];
+const SC_TIMES=["Under 10 minutes","Under 20 minutes","Under 30 minutes","Under 45 minutes","Under 1 hour","1–2 hours","3+ hours"];
+const SC_SKILLS=["Beginner","Intermediate","Advanced","Professional Chef"];
+const SC_SERVINGS=["1","2","3–4","5–6","7–10","10+"];
+const SC_PANTRY=["Salt","Pepper","Cooking oil","Butter","Water","Garlic","Onion","Sugar","Flour","Eggs"];
+const SC_BOOKS=["Modernist Bread","Modernist Cuisine","Modernist Pizza","Larousse Gastronomique","The Silver Spoon","The Complete Chinese Cookbook","The Complete Mediterranean Cookbook","Jerusalem: A Cookbook","660 Curries","Joy of Cooking","The Professional Chef (CIA)","Le Guide Culinaire","America's Test Kitchen","Betty Crocker's Cookbook","The Complete Robuchon"];
+
+function tog(set){return item=>set(prev=>prev.includes(item)?prev.filter(x=>x!==item):[...prev,item]);}
+
+function SomebodyCookedHere({ remaining, onUse }) {
+  const [cuisines,setCuisines]=useState([]);
+  const [mealTypes,setMealTypes]=useState([]);
+  const [dietary,setDietary]=useState([]);
+  const [methods,setMethods]=useState([]);
+  const [timeLimit,setTimeLimit]=useState("");
+  const [skillLevel,setSkillLevel]=useState("");
+  const [servings,setServings]=useState("");
+  const [ingredients,setIngredients]=useState("");
+  const [usePantry,setUsePantry]=useState(false);
+  const [minCal,setMinCal]=useState("");
+  const [maxCal,setMaxCal]=useState("");
+  const [loading,setLoading]=useState(false);
+  const [recipes,setRecipes]=useState([]);
+  const [error,setError]=useState(null);
+  const [expanded,setExpanded]=useState({});
+
+  const buildPrompt=()=>{
+    const ing=[...ingredients.split(",").map(s=>s.trim()).filter(Boolean),...(usePantry?SC_PANTRY:[])].join(", ");
+    return `You are a world-class culinary AI inspired by: ${SC_BOOKS.join(", ")}.\n\nGenerate exactly 3 ORIGINAL recipes matching these preferences:\n- Cuisines: ${cuisines.length?cuisines.join(", "):"Any"}\n- Meal Types: ${mealTypes.length?mealTypes.join(", "):"Any"}\n- Calories: ${minCal||"No min"}–${maxCal||"No max"} per serving\n- Ingredients: ${ing||"Not specified"}\n- Dietary: ${dietary.length?dietary.join(", "):"None"}\n- Method: ${methods.length?methods.join(", "):"Any"}\n- Time: ${timeLimit||"Any"}\n- Skill: ${skillLevel||"Any"}\n- Servings: ${servings||"Any"}\n\nIf a preference is irrelevant to cooking, ignore it. Return ONLY valid JSON array (no markdown):\n[{"title":"...","cuisine":"...","cookingTime":"...","skillLevel":"...","servings":"...","calories":"...","cookbookInspiration":"...","ingredients":["..."],"instructions":["..."],"tips":"...","matchScore":85}]`;
+  };
+
+  const generate=useCallback(async()=>{
+    if(remaining<1){setError("Daily prompt limit reached. Please return tomorrow.");return;}
+    setError(null);setLoading(true);setRecipes([]);setExpanded({});
+    try {
+      const res=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:4000,messages:[{role:"user",content:buildPrompt()}]})});
+      const data=await res.json();
+      if(!res.ok)throw new Error(data.error?.message||"API error");
+      const raw=data.content?.map(b=>b.text||"").join("").replace(/```json|```/g,"").trim();
+      const parsed=JSON.parse(raw);
+      const arr=Array.isArray(parsed)?parsed:[parsed];
+      setRecipes(arr.sort((a,b)=>(b.matchScore||0)-(a.matchScore||0)));
+      onUse("cooking",1);
+    } catch(e){setError("Failed to generate recipes. Try again.");}
+    setLoading(false);
+  },[cuisines,mealTypes,dietary,methods,timeLimit,skillLevel,servings,ingredients,usePantry,minCal,maxCal,remaining,onUse]);
+
+  const ChkGrid=({label,items,selected,onToggle,cols=4})=>(
+    <div style={{background:"rgba(255,255,255,.03)",border:"1px solid rgba(255,255,255,.07)",borderRadius:12,padding:"14px 16px"}}>
+      <div style={{fontSize:10,letterSpacing:"0.15em",color:"#C84B1A",textTransform:"uppercase",marginBottom:10,fontFamily:"'DM Mono',monospace",borderBottom:"1px solid rgba(200,75,26,.2)",paddingBottom:6}}>{label}</div>
+      <div style={{display:"grid",gridTemplateColumns:`repeat(${cols},1fr)`,gap:6}}>
+        {items.map(item=>(
+          <label key={item} style={{display:"flex",alignItems:"center",gap:6,background:selected.includes(item)?"#8B2E0D":"rgba(255,255,255,.03)",border:`1px solid ${selected.includes(item)?"#C84B1A":"rgba(255,255,255,.09)"}`,borderRadius:8,padding:"5px 8px",cursor:"pointer",fontSize:11,color:selected.includes(item)?"#FFF5E6":"#C4A882",transition:"all .15s",userSelect:"none",fontFamily:"'Crimson Pro',Georgia,serif"}}>
+            <input type="checkbox" checked={selected.includes(item)} onChange={()=>onToggle(item)} style={{accentColor:"#C84B1A",width:11,height:11}}/>
+            {item}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+
+  const sc={background:"rgba(0,0,0,.3)",border:"1px solid rgba(255,255,255,.09)",borderRadius:8,padding:"8px 10px",color:"#C4A882",fontSize:13,outline:"none",width:"100%",fontFamily:"'Crimson Pro',Georgia,serif"};
+
+  return (
+    <div style={{display:"flex",height:"100%",background:"#1A0F06",color:"#C4A882",fontFamily:"'Crimson Pro',Georgia,serif",overflow:"hidden"}}>
+      {/* Left ad */}
+      <div style={{width:140,flexShrink:0,borderRight:"1px solid rgba(255,255,255,.06)",padding:"16px 8px",display:"flex",flexDirection:"column",alignItems:"center",gap:12,overflowY:"auto"}}>
+        <div style={{fontSize:9,color:"rgba(255,255,255,.12)",textTransform:"uppercase",letterSpacing:2}}>Ad</div>
+        <div style={{width:120,minHeight:280,background:"rgba(255,255,255,.03)",border:"1px dashed rgba(255,255,255,.07)",borderRadius:10,display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,.1)",fontSize:10,textAlign:"center",padding:8}}>160 × 600</div>
+      </div>
+      {/* Main */}
+      <main style={{flex:1,overflowY:"auto",padding:"24px 20px"}}>
+        {/* Header */}
+        <div style={{textAlign:"center",marginBottom:28}}>
+          <div style={{fontSize:11,letterSpacing:"0.25em",color:"#C84B1A",textTransform:"uppercase",marginBottom:10,fontFamily:"'DM Mono',monospace"}}>✦ AI Culinary Intelligence ✦</div>
+          <h1 style={{fontFamily:"'Playfair Display',Georgia,serif",fontSize:"clamp(28px,4vw,48px)",fontWeight:900,background:"linear-gradient(135deg,#FFF5E6,#C84B1A,#FFF5E6)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",lineHeight:1.1,marginBottom:8}}>Somebody Cooked Here</h1>
+          <p style={{color:"#A08060",fontSize:14,fontStyle:"italic"}}>Find the perfect meal · Inspired by {SC_BOOKS.length} world-class cookbooks</p>
+          <div style={{marginTop:10}}><PromptCounter remaining={remaining} cost={1}/></div>
+        </div>
+
+        <div style={{display:"flex",flexDirection:"column",gap:16,maxWidth:860,margin:"0 auto"}}>
+          <ChkGrid label="Cuisine" items={SC_CUISINES} selected={cuisines} onToggle={tog(setCuisines)} cols={5}/>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
+            <ChkGrid label="Meal Type" items={SC_MEALS} selected={mealTypes} onToggle={tog(setMealTypes)} cols={2}/>
+            <ChkGrid label="Dietary Restrictions" items={SC_DIET} selected={dietary} onToggle={tog(setDietary)} cols={2}/>
+          </div>
+          <ChkGrid label="Cooking Method" items={SC_METH} selected={methods} onToggle={tog(setMethods)} cols={6}/>
+          {/* Calorie range */}
+          <div style={{background:"rgba(255,255,255,.03)",border:"1px solid rgba(255,255,255,.07)",borderRadius:12,padding:"14px 16px"}}>
+            <div style={{fontSize:10,letterSpacing:"0.15em",color:"#C84B1A",textTransform:"uppercase",marginBottom:10,fontFamily:"'DM Mono',monospace",borderBottom:"1px solid rgba(200,75,26,.2)",paddingBottom:6}}>Calorie Range (per serving)</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+              <div><label style={{fontSize:10,color:"#A08060",display:"block",marginBottom:4}}>Minimum cal</label><input type="number" value={minCal} onChange={e=>setMinCal(e.target.value)} placeholder="e.g. 200" style={sc}/></div>
+              <div><label style={{fontSize:10,color:"#A08060",display:"block",marginBottom:4}}>Maximum cal</label><input type="number" value={maxCal} onChange={e=>setMaxCal(e.target.value)} placeholder="e.g. 800" style={sc}/></div>
+            </div>
+          </div>
+          {/* Ingredients */}
+          <div style={{background:"rgba(255,255,255,.03)",border:"1px solid rgba(255,255,255,.07)",borderRadius:12,padding:"14px 16px"}}>
+            <div style={{fontSize:10,letterSpacing:"0.15em",color:"#C84B1A",textTransform:"uppercase",marginBottom:10,fontFamily:"'DM Mono',monospace",borderBottom:"1px solid rgba(200,75,26,.2)",paddingBottom:6}}>Ingredients You Have</div>
+            <textarea value={ingredients} onChange={e=>setIngredients(e.target.value)} placeholder="Chicken, rice, tomatoes, garlic, lemon…" rows={2} style={{...sc,resize:"vertical",lineHeight:1.6}}/>
+            <label style={{display:"flex",alignItems:"center",gap:8,marginTop:10,background:usePantry?"rgba(200,75,26,.12)":"rgba(255,255,255,.03)",border:`1px solid ${usePantry?"#C84B1A55":"rgba(255,255,255,.08)"}`,borderRadius:8,padding:"8px 12px",cursor:"pointer",userSelect:"none",fontSize:12,color:usePantry?"#FFF5E6":"#A08060"}}>
+              <input type="checkbox" checked={usePantry} onChange={e=>setUsePantry(e.target.checked)} style={{accentColor:"#C84B1A"}}/>
+              Add Common Pantry Items <span style={{fontSize:10,color:"#5A3A20"}}>({SC_PANTRY.slice(0,5).join(", ")}…)</span>
+            </label>
+          </div>
+          {/* Time / Skill / Servings */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:14}}>
+            {[["Time Limit","",SC_TIMES,timeLimit,setTimeLimit],["Skill Level","",SC_SKILLS,skillLevel,setSkillLevel],["Servings","",SC_SERVINGS,servings,setServings]].map(([l,,items,val,set])=>(
+              <div key={l} style={{background:"rgba(255,255,255,.03)",border:"1px solid rgba(255,255,255,.07)",borderRadius:12,padding:"12px 14px"}}>
+                <div style={{fontSize:10,letterSpacing:"0.12em",color:"#C84B1A",textTransform:"uppercase",marginBottom:8,fontFamily:"'DM Mono',monospace"}}>{l}</div>
+                <select value={val} onChange={e=>set(e.target.value)} style={{...sc,cursor:"pointer"}}>
+                  <option value="">Any</option>{items.map(t=><option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+          <button onClick={generate} disabled={loading} style={{width:"100%",padding:"20px",background:loading?"rgba(139,46,13,.5)":"linear-gradient(135deg,#C84B1A,#8B2E0D)",border:"none",borderRadius:14,cursor:loading?"not-allowed":"pointer",fontFamily:"'Playfair Display',Georgia,serif",fontSize:18,fontWeight:700,color:"#FFF5E6",boxShadow:loading?"none":"0 8px 30px rgba(200,75,26,.35)",transition:"all .3s"}}>
+            {loading?<span style={{display:"flex",alignItems:"center",justifyContent:"center",gap:12}}><div className="spin-anim" style={{width:20,height:20,border:"2px solid #FFF5E644",borderTopColor:"#FFF5E6",borderRadius:"50%"}}/>Consulting the cookbooks…</span>:"✦ Find Something Somebody Cooked Here"}
+          </button>
+          {error&&<div style={{background:"rgba(200,75,26,.15)",border:"1px solid rgba(200,75,26,.4)",borderRadius:12,padding:"12px 16px",color:"#E8A080",fontSize:13}}>⚠️ {error}</div>}
+          {recipes.length>0&&(
+            <div className="fade-up">
+              <div style={{textAlign:"center",marginBottom:20,fontSize:12,color:"#A08060",letterSpacing:"0.15em",textTransform:"uppercase"}}>✦ {recipes.length} Recipes Found ✦</div>
+              {recipes.map((recipe,i)=>{
+                const accent=["#C84B1A","#8B5A2B","#5C7A3E"][i%3];
+                return(
+                  <div key={i} style={{background:"rgba(255,255,255,.03)",border:`1px solid ${accent}55`,borderRadius:16,overflow:"hidden",marginBottom:20,boxShadow:`0 4px 30px ${accent}18`}}>
+                    <div style={{background:`linear-gradient(135deg,${accent}22,${accent}08)`,padding:"22px 26px",borderBottom:`1px solid ${accent}33`}}>
+                      <div style={{fontSize:10,letterSpacing:"0.15em",color:accent,textTransform:"uppercase",marginBottom:6,fontFamily:"'DM Mono',monospace"}}>Recipe #{i+1}</div>
+                      <h3 style={{fontFamily:"'Playfair Display',Georgia,serif",fontSize:22,color:"#FFF5E6",margin:"0 0 10px"}}>{recipe.title}</h3>
+                      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                        {[["Cuisine",recipe.cuisine],["Time",recipe.cookingTime],["Skill",recipe.skillLevel],["Serves",recipe.servings],["Cal",recipe.calories]].map(([label,val])=>(
+                          <div key={label} style={{background:"rgba(0,0,0,.3)",border:`1px solid ${accent}44`,borderRadius:8,padding:"5px 10px",textAlign:"center"}}>
+                            <div style={{fontSize:9,color:"#A08060",textTransform:"uppercase"}}>{label}</div>
+                            <div style={{fontSize:12,color:"#FFF5E6",fontWeight:600}}>{val||"—"}</div>
+                          </div>
+                        ))}
+                      </div>
+                      {recipe.cookbookInspiration&&<div style={{marginTop:10,fontSize:11,color:"#A08060",fontStyle:"italic"}}>📚 Inspired by: {recipe.cookbookInspiration}</div>}
+                    </div>
+                    <div style={{padding:"20px 26px"}}>
+                      <div style={{fontSize:11,letterSpacing:"0.1em",color:accent,textTransform:"uppercase",borderBottom:`1px solid ${accent}33`,paddingBottom:6,marginBottom:12}}>Ingredients</div>
+                      <ul style={{margin:0,paddingLeft:18,color:"#C4A882",fontFamily:"'Crimson Pro',serif",fontSize:14,lineHeight:1.9}}>
+                        {(recipe.ingredients||[]).map((ing,j)=><li key={j}>{ing}</li>)}
+                      </ul>
+                      {!expanded[i]?(
+                        <button onClick={()=>setExpanded(prev=>({...prev,[i]:true}))} style={{marginTop:14,background:`${accent}22`,border:`1px solid ${accent}66`,color:accent,borderRadius:8,padding:"8px 18px",cursor:"pointer",fontFamily:"'Playfair Display',serif",fontSize:13}}>Show Instructions ↓</button>
+                      ):(
+                        <div style={{marginTop:14}}>
+                          <div style={{fontSize:11,letterSpacing:"0.1em",color:accent,textTransform:"uppercase",borderBottom:`1px solid ${accent}33`,paddingBottom:6,marginBottom:12}}>Instructions</div>
+                          <ol style={{margin:0,paddingLeft:20,color:"#C4A882",fontFamily:"'Crimson Pro',serif",fontSize:14,lineHeight:1.9}}>
+                            {(recipe.instructions||[]).map((step,j)=><li key={j} style={{marginBottom:6}}>{step}</li>)}
+                          </ol>
+                          {recipe.tips&&<div style={{marginTop:14,padding:"12px 16px",background:`${accent}10`,border:`1px solid ${accent}33`,borderRadius:10,fontSize:13,color:"#E8A080",lineHeight:1.6}}><em>💡 {recipe.tips}</em></div>}
+                          <button onClick={()=>setExpanded(prev=>({...prev,[i]:false}))} style={{marginTop:12,background:"rgba(255,255,255,.05)",border:"1px solid rgba(255,255,255,.1)",color:"#A08060",borderRadius:8,padding:"6px 14px",cursor:"pointer",fontFamily:"'Crimson Pro',serif",fontSize:12}}>Collapse ↑</button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <footer style={{textAlign:"center",padding:"20px 0 8px",borderTop:"1px solid rgba(255,255,255,.06)",color:"#3A2A18",fontSize:11,letterSpacing:"0.08em"}}>Somebody Cooked Here · AI-generated recipes · Original content only</footer>
+        </div>
+      </main>
+      {/* Right ad */}
+      <div style={{width:140,flexShrink:0,borderLeft:"1px solid rgba(255,255,255,.06)",padding:"16px 8px",display:"flex",flexDirection:"column",alignItems:"center",gap:12,overflowY:"auto"}}>
+        <div style={{fontSize:9,color:"rgba(255,255,255,.12)",textTransform:"uppercase",letterSpacing:2}}>Ad</div>
+        <div style={{width:120,minHeight:280,background:"rgba(255,255,255,.03)",border:"1px dashed rgba(255,255,255,.07)",borderRadius:10,display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,.1)",fontSize:10,textAlign:"center",padding:8}}>160 × 600</div>
+      </div>
+    </div>
+  );
+}
+
+// ─── ADMIN DASHBOARD ───────────────────────────────────────────
+function AdminDashboard({ onClose }) {
+  const [pin,setPin]=useState("");
+  const [authed,setAuthed]=useState(false);
+  const [pinError,setPinError]=useState(false);
+
+  const analytics=getAnalytics();
+  const today=new Date().toISOString().split("T")[0];
+  const days=Object.keys(analytics).sort().reverse().slice(0,7);
+  const todayData=analytics[today]||{total:0,byTool:{}};
+  const weekTotal=days.reduce((s,d)=>s+(analytics[d]?.total||0),0);
+  const allTotal=Object.values(analytics).reduce((s,d)=>s+(d?.total||0),0);
+  const toolUsage={craftwrite:0,godsgpt:0,puzzle:0,cooking:0};
+  Object.values(analytics).forEach(d=>{if(d?.byTool)Object.entries(d.byTool).forEach(([k,v])=>{if(toolUsage.hasOwnProperty(k))toolUsage[k]+=v;});});
+  const maxTool=Math.max(...Object.values(toolUsage),1);
+
+  if(!authed)return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.8)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Sora',sans-serif"}}>
+      <div style={{background:"white",borderRadius:20,padding:"36px 40px",width:400,boxShadow:"0 32px 80px rgba(0,0,0,.4)"}}>
+        <div style={{textAlign:"center",marginBottom:24}}>
+          <div style={{fontSize:36,marginBottom:10}}>🔐</div>
+          <h2 style={{fontSize:22,fontWeight:700,color:"#1e293b",marginBottom:4}}>Admin Dashboard</h2>
+          <p style={{fontSize:13,color:"#94a3b8"}}>Enter the owner PIN to access analytics</p>
+        </div>
+        <input type="password" value={pin} onChange={e=>{setPin(e.target.value);setPinError(false);}} onKeyDown={e=>e.key==="Enter"&&(pin===ADMIN_PIN?setAuthed(true):setPinError(true))} placeholder="Enter PIN" style={{width:"100%",padding:"12px 14px",border:`1.5px solid ${pinError?"#ef4444":"#e5e7eb"}`,borderRadius:10,fontSize:15,marginBottom:6,textAlign:"center",letterSpacing:6,outline:"none",color:"#1e293b"}} autoFocus/>
+        {pinError&&<div style={{color:"#ef4444",fontSize:12,textAlign:"center",marginBottom:8}}>Incorrect PIN. Hint: admin1234</div>}
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginTop:10}}>
+          <button onClick={onClose} style={{padding:"11px",border:"1.5px solid #e5e7eb",borderRadius:10,fontSize:13,fontWeight:600,color:"#6b7280"}}>Cancel</button>
+          <button onClick={()=>pin===ADMIN_PIN?setAuthed(true):setPinError(true)} style={{padding:"11px",background:"linear-gradient(135deg,#6366f1,#8b5cf6)",border:"none",borderRadius:10,fontSize:13,fontWeight:700,color:"white",cursor:"pointer"}}>Unlock</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const StatCard=({label,value,sub,color="#6366f1"})=>(
+    <div style={{background:"white",border:"1px solid #e5e7eb",borderRadius:14,padding:"18px 20px"}}>
+      <div style={{fontSize:12,color:"#94a3b8",marginBottom:6}}>{label}</div>
+      <div style={{fontSize:28,fontWeight:700,color,lineHeight:1}}>{value}</div>
+      {sub&&<div style={{fontSize:11,color:"#94a3b8",marginTop:4}}>{sub}</div>}
+    </div>
+  );
+
+  return(
+    <div style={{position:"fixed",inset:0,background:"#f8fafc",zIndex:300,overflowY:"auto",fontFamily:"'Sora',sans-serif"}}>
+      <header style={{background:"white",borderBottom:"1px solid #e5e7eb",padding:"0 28px",height:62,display:"flex",alignItems:"center",justifyContent:"space-between",position:"sticky",top:0,zIndex:10,boxShadow:"0 1px 6px rgba(0,0,0,.04)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <div style={{width:38,height:38,background:"linear-gradient(135deg,#6366f1,#8b5cf6)",borderRadius:10,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18}}>📊</div>
+          <div>
+            <div style={{fontSize:17,fontWeight:700,color:"#1e293b"}}>Admin Analytics Dashboard</div>
+            <div style={{fontSize:11,color:"#94a3b8"}}>Owner-only · AI Hub Platform</div>
+          </div>
+        </div>
+        <button onClick={onClose} style={{padding:"7px 18px",border:"1.5px solid #e5e7eb",borderRadius:20,fontSize:13,fontWeight:600,color:"#6b7280",cursor:"pointer"}}>✕ Close</button>
+      </header>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"28px 24px",display:"flex",flexDirection:"column",gap:24}}>
+        {/* Summary stats */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:16}}>
+          <StatCard label="Today's Prompts Used" value={todayData.total} sub={`${DAILY_LIMIT-getQuota()} consumed today`} color="#6366f1"/>
+          <StatCard label="This Week" value={weekTotal} sub="Total prompts used" color="#8b5cf6"/>
+          <StatCard label="All Time" value={allTotal} sub="Lifetime prompt total" color="#06b6d4"/>
+          <StatCard label="Remaining Today" value={getQuota()} sub={`${Math.round(getQuota()/DAILY_LIMIT*100)}% of daily limit left`} color="#22c55e"/>
+        </div>
+        {/* Daily chart */}
+        <div style={{background:"white",border:"1px solid #e5e7eb",borderRadius:16,padding:"22px 24px"}}>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#1e293b",marginBottom:20}}>📈 Daily Prompt Usage — Last 7 Days</h3>
+          {days.length===0?(
+            <div style={{textAlign:"center",padding:"40px",color:"#94a3b8",fontSize:14}}>No usage data yet. Start using the AI tools to see analytics here.</div>
+          ):(
+            <div style={{display:"flex",gap:8,alignItems:"flex-end",height:160,paddingBottom:4}}>
+              {days.map(day=>{
+                const d=analytics[day]||{};
+                const h=Math.max((d.total||0)/DAILY_LIMIT*140,4);
+                return(
+                  <div key={day} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+                    <div style={{fontSize:11,color:"#6366f1",fontWeight:700,fontFamily:"'DM Mono',monospace"}}>{d.total||0}</div>
+                    <div style={{width:"100%",height:h,background:`linear-gradient(180deg,${day===today?"#6366f1":"#a5b4fc"},${day===today?"#8b5cf6":"#c7d2fe"})`,borderRadius:"4px 4px 0 0",transition:"height .5s"}}/>
+                    <div style={{fontSize:9,color:"#94a3b8",textAlign:"center",lineHeight:1.3}}>{day===today?"Today":new Date(day+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric"})}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        {/* Tool usage */}
+        <div style={{background:"white",border:"1px solid #e5e7eb",borderRadius:16,padding:"22px 24px"}}>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#1e293b",marginBottom:18}}>🔧 Tool Usage (All Time)</h3>
+          {TOOLS.map(tool=>{
+            const uses=toolUsage[tool.id]||0;
+            return(
+              <div key={tool.id} style={{marginBottom:16}}>
+                <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+                  <span style={{fontSize:13,color:"#374151",fontWeight:500}}>{tool.emoji} {tool.name}</span>
+                  <span style={{fontSize:13,fontWeight:700,color:tool.color,fontFamily:"'DM Mono',monospace"}}>{uses} use{uses!==1?"s":""}</span>
+                </div>
+                <div style={{height:8,background:"#f1f5f9",borderRadius:4,overflow:"hidden"}}>
+                  <div style={{height:"100%",width:(uses/maxTool*100)+"%",background:tool.color,borderRadius:4,transition:"width .8s"}}/>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {/* Today's breakdown */}
+        <div style={{background:"white",border:"1px solid #e5e7eb",borderRadius:16,padding:"22px 24px"}}>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#1e293b",marginBottom:18}}>📅 Today's Tool Breakdown</h3>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:14}}>
+            {TOOLS.map(tool=>{
+              const uses=todayData.byTool?.[tool.id]||0;
+              return(
+                <div key={tool.id} style={{background:tool.bg,borderRadius:14,padding:"18px 20px"}}>
+                  <div style={{fontSize:26,marginBottom:8}}>{tool.emoji}</div>
+                  <div style={{fontSize:12,fontWeight:700,color:tool.color,marginBottom:6}}>{tool.name}</div>
+                  <div style={{fontSize:26,fontWeight:700,color:"#1e293b"}}>{uses}</div>
+                  <div style={{fontSize:11,color:"#6b7280"}}>sessions today</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {/* Ad revenue placeholder */}
+        <div style={{background:"white",border:"1px solid #e5e7eb",borderRadius:16,padding:"22px 24px"}}>
+          <h3 style={{fontSize:15,fontWeight:700,color:"#1e293b",marginBottom:18}}>💰 Ad Performance (Placeholder)</h3>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:14}}>
+            {[["Impressions","—","Connect ad network"],["Clicks","—","for real data"],["Est. Revenue","—","e.g. Google AdSense"],["CPM","—","to track earnings"]].map(([label,val,sub])=>(
+              <div key={label} style={{background:"#f8fafc",border:"1px solid #e5e7eb",borderRadius:12,padding:"14px 16px",textAlign:"center"}}>
+                <div style={{fontSize:11,color:"#94a3b8",marginBottom:6}}>{label}</div>
+                <div style={{fontSize:22,fontWeight:700,color:"#94a3b8"}}>{val}</div>
+                <div style={{fontSize:10,color:"#cbd5e1",marginTop:4}}>{sub}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div style={{background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:12,padding:"14px 18px",fontSize:13,color:"#166534",lineHeight:1.6}}>
+          🔒 <strong>Security note:</strong> This dashboard uses client-side localStorage for demo purposes. In production, replace with server-side authentication and a proper database. Admin PIN: <code style={{background:"#dcfce7",padding:"2px 6px",borderRadius:4,fontFamily:"monospace"}}>admin1234</code>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── APP SHELL ─────────────────────────────────────────────────
+function App() {
+  const [page,setPage]=useState("home");
+  const [remaining,setRemaining]=useState(getQuota);
+  const [showAdmin,setShowAdmin]=useState(false);
+
+  const handleUse=useCallback((toolId,cost)=>{
+    const nv=Math.max(0,remaining-cost);
+    setRemaining(nv);setQuota(nv);recordUsage(toolId,cost);
+  },[remaining]);
+
+  const currentTool=TOOLS.find(t=>t.id===page);
+
+  return(
+    <div style={{height:"100vh",display:"flex",flexDirection:"column",overflow:"hidden"}}>
+      {/* Global nav bar when inside a tool */}
+      {page!=="home"&&(
+        <div style={{background:"#1e293b",padding:"0 16px",height:46,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0,borderBottom:"1px solid rgba(255,255,255,.06)"}}>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <button onClick={()=>setPage("home")} style={{padding:"4px 12px",borderRadius:20,background:"rgba(255,255,255,.08)",border:"1px solid rgba(255,255,255,.12)",color:"white",fontSize:12,fontWeight:600,cursor:"pointer"}}>← AI Hub</button>
+            <div style={{display:"flex",gap:5}}>
+              {TOOLS.map(t=>(
+                <button key={t.id} onClick={()=>setPage(t.id)} style={{padding:"4px 10px",borderRadius:20,fontSize:11,fontWeight:page===t.id?700:400,color:page===t.id?"white":"rgba(255,255,255,.45)",background:page===t.id?t.color:"transparent",border:`1px solid ${page===t.id?t.color:"rgba(255,255,255,.08)"}`,transition:"all .15s",cursor:"pointer"}}>{t.emoji} {t.name.split(" ")[0]}</button>
+              ))}
+            </div>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:8}}>
+            {remaining<=5&&<span style={{fontSize:11,color:"#f87171",fontFamily:"'DM Mono',monospace"}}>{remaining} prompt{remaining!==1?"s":""} left!</span>}
+            <button onClick={()=>setShowAdmin(true)} style={{padding:"4px 12px",borderRadius:20,background:"rgba(99,102,241,.18)",border:"1px solid rgba(99,102,241,.35)",color:"#a5b4fc",fontSize:11,fontWeight:600,cursor:"pointer"}}>🔐 Admin</button>
+          </div>
+        </div>
+      )}
+      {/* Content */}
+      <div style={{flex:1,overflow:"hidden"}}>
+        {page==="home"&&<HomePage onSelect={setPage} remaining={remaining} onAdmin={()=>setShowAdmin(true)}/>}
+        {page==="craftwrite"&&<CraftWriteAI remaining={remaining} onUse={handleUse}/>}
+        {page==="godsgpt"&&<GodsGPT remaining={remaining} onUse={handleUse}/>}
+        {page==="puzzle"&&<DailyPuzzleAI remaining={remaining} onUse={handleUse}/>}
+        {page==="cooking"&&<SomebodyCookedHere remaining={remaining} onUse={handleUse}/>}
+      </div>
+      {/* Limit toast */}
+      {remaining===0&&page!=="home"&&(
+        <div style={{position:"fixed",bottom:24,left:"50%",transform:"translateX(-50%)",background:"#1e293b",border:"1px solid #ef4444",borderRadius:14,padding:"12px 20px",zIndex:150,boxShadow:"0 8px 32px rgba(0,0,0,.4)",display:"flex",alignItems:"center",gap:12,fontSize:13,color:"white",whiteSpace:"nowrap"}}>
+          <span style={{color:"#f87171"}}>⚠️</span> Daily prompt limit reached. Please return tomorrow.
+          <button onClick={()=>setPage("home")} style={{padding:"4px 12px",borderRadius:20,background:"#6366f1",color:"white",fontSize:11,fontWeight:600,cursor:"pointer"}}>Go Home</button>
+        </div>
+      )}
+      {showAdmin&&<AdminDashboard onClose={()=>setShowAdmin(false)}/>}
+    </div>
+  );
+}
+
+ReactDOM.render(<App/>, document.getElementById("root"));
+</script>
+</body>
+</html>
